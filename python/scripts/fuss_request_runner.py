@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 import numpy as np
 from grn_memory import scipy_case_partitions as partitions
 from grn_memory.breaking_audit import require
-from grn_memory.catalog_memory import write_json
+from grn_memory.catalog_memory import write_json as _write_json
 from grn_memory.catalog_runner import fingerprint
 from grn_memory.native_protocols import ResetTrain
 from grn_memory.scipy_breaking_recovery import digest, labels_for
@@ -37,6 +38,18 @@ SCOPE = {'partitions':32, 'branches':1309, 'trajectories':5236, 'cases':18}
 LABELS = ['copasi', 'copasi_refined', 'scipy', 'scipy_refined']
 read = original.read
 now = lambda: datetime.now(timezone.utc).isoformat()
+
+
+def write_json(path,value):
+    """An interrupted metadata write must retain the previous complete report."""
+    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+    fd,name=tempfile.mkstemp(prefix=path.name+'.',suffix='.tmp',dir=path.parent)
+    os.close(fd);temporary=Path(name)
+    try:
+        _write_json(temporary,value)
+        temporary.replace(path)
+    finally:
+        if temporary.exists():temporary.unlink()
 
 
 def partition_metadata(plan, inventory, index):

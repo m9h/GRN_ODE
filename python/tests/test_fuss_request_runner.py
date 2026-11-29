@@ -213,3 +213,18 @@ def test_unbound_or_changed_cloud_state_cannot_start_integration(full,api_fixtur
     elif change=='parent_attempt':runs[rid]['run_attempt']=2
     else:next(j for j in jobs[rid] if j['id']==parent['job_id'])['run_id']=124
     with pytest.raises(ValueError):runner.bind_job(api,full,0,123,1,revision)
+
+
+@pytest.mark.parametrize('existing',[False,True])
+def test_interrupted_metadata_write_never_leaves_a_partial_report(tmp_path,monkeypatch,existing):
+    path=tmp_path/'report.json'
+    if existing:runner.write_json(path,{'previous':'complete'})
+    def interrupted(destination,value):
+        destination.write_text('{"unfinished":')
+        raise OSError('synthetic interrupted metadata write')
+    monkeypatch.setattr(runner,'_write_json',interrupted)
+    with pytest.raises(OSError,match='interrupted'):
+        runner.write_json(path,{'next':'complete'})
+    assert not list(tmp_path.glob('*.tmp'))
+    if existing:assert runner.read(path)=={'previous':'complete'}
+    else:assert not path.exists()

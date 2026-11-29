@@ -45,7 +45,8 @@ Production requires the original Linux x86_64, Python 3.12.13 environment and
 the unchanged uv lockfile. The runtime metadata must match before integration
 starts. Each worker also checks its exact published source, the successful
 matching validation job, its actual running job identity, and the terminal
-original parent jobs. Preparation errors are recorded separately from numerical
+original parent jobs. Metadata replacement is atomic, preserving the last complete
+report if a later write is interrupted. Preparation errors are recorded separately from numerical
 attempts. Original failed numerical requests and completed arrays are not
 silently rerun.
 
@@ -58,7 +59,7 @@ still exceed that limit; no completion-time guarantee is made.
 
 The immutable schedule, worker, exact runtime/source admission checks, and
 per-request full-array verifier are implemented. The focused local gate passes
-**151 tests** across the new worker and the existing numerical, partition,
+**153 tests** across the new worker and the existing numerical, partition,
 continuation and collection suites. Synthetic parity tests compare every new
 request with the original branch runner, including final-sample disagreement,
 solver exceptions and incorrect observation grids. Synthetic data are never
