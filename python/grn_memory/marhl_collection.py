@@ -44,14 +44,23 @@ def regular(path):
     return path
 
 
-def snapshot(root, run_id, attempt, revision=None):
+def recovery_adapter(kind=None):
+    if kind is None:
+        from . import marhl_missing_output
+        return marhl_missing_output
+    require(kind == 'failed_output', 'Unknown recovery kind')
+    from . import marhl_failed_output
+    return marhl_failed_output
+
+
+def snapshot(root, run_id, attempt, revision=None, recovery_kind=None):
     require(type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0,
             'Exact positive run and attempt required')
     directory = Path(root)/str(run_id)/f'attempt-{attempt}'
     run, jobs, artifacts = [read(regular(directory/(name+'.json'))) for name in ('run', 'jobs', 'artifacts')]
     expected_revision, workflow = PRODUCER, cloud.WORKFLOW
     if revision is not None:
-        from . import marhl_missing_output as recovery
+        recovery = recovery_adapter(recovery_kind)
         recovery.source_at_revision(revision)
         expected_revision, workflow = revision, recovery.WORKFLOW
     require(run['id'] == run_id and run['run_attempt'] == attempt and run['head_sha'] == expected_revision
@@ -106,17 +115,22 @@ def validate_selection(selection, plan):
             'Selection identity or complete scope differs')
     require([r['index'] for r in selection['selected']] == list(range(plan['task_count'])),
             'Every original task must appear exactly once in order')
-    recovery_context = None
-    if any('recovery_revision' in row for row in selection['selected']):
-        from . import marhl_missing_output as recovery
-        recovery_context = recovery.context()
+    recovery_contexts = {}
+    for row in selection['selected']:
+        if 'recovery_revision' in row:
+            kind = row.get('recovery_kind')
+            if kind not in recovery_contexts:
+                recovery_contexts[kind] = recovery_adapter(kind).context()
     for row in selection['selected']:
         current, seen = row, set()
         while current is not None:
             fields = FIELDS
             if 'recovery_revision' in current:
-                require(recovery_context is not None, 'Recovery ancestry cannot be hidden in an original task')
-                recovery.validate_row(current, recovery_context)
+                kind = current.get('recovery_kind')
+                require('recovery_revision' in row and kind in recovery_contexts,
+                        'Recovery ancestry cannot be hidden in an original task')
+                recovery = recovery_adapter(kind)
+                recovery.validate_row(current, recovery_contexts[kind])
                 fields = FIELDS | recovery.RECOVERY_FIELDS
             require(set(current) in (fields, fields | {'previous'})
                     and all(type(current[k]) is int for k in ('index', 'batch', 'run_id', 'run_attempt', 'job_id'))
@@ -200,7 +214,7 @@ def checkpoint_payload(path, report, times, request, trains):
 def verify_task(directory, row, plan, inventory):
     execution = read(regular(directory/'execution.json'))
     if 'recovery_revision' in row:
-        from . import marhl_missing_output as recovery
+        recovery = recovery_adapter(row.get('recovery_kind'))
         recovery.verify_execution(execution, row, plan)
     else:
         expected = {'schema': 1, 'repository': REPOSITORY, 'run_id': row['run_id'],
@@ -216,6 +230,11 @@ def verify_task(directory, row, plan, inventory):
     require(execution.get('requested_parent_run') == (parent['run_id'] if parent else None),
             'Executed parent differs from the fixed selection')
     evidence = directory/'evidence'
+    if execution['status'] == 'preparation_failed':
+        require(row.get('recovery_kind') == 'failed_output' and not evidence.exists(),
+                'Unbound preparation failure must not contain numerical evidence')
+        return {'status': 'preparation_failed', 'complete_array_verified': False, 'checkpoint': None,
+                'execution_status': execution['status'], 'error': execution['error']}
     if not (evidence/'report.json').exists():
         require(execution['status'] in ('running', 'restoring', 'restore_failed'), 'Missing task report')
         return {'status': 'preparation_failed', 'complete_array_verified': False, 'checkpoint': None,
@@ -292,13 +311,14 @@ def collect(selection_path, snapshots, archives, output):
     output.mkdir(parents=True)
     shutil.copyfile(selection_path, output/'selection.json')
     memo, preserved = {}, {}
-    cached_snapshot = lru_cache(maxsize=None)(lambda run, attempt, revision: snapshot(snapshots, run, attempt, revision))
+    cached_snapshot = lru_cache(maxsize=None)(lambda run, attempt, revision, kind=None:
+        snapshot(snapshots, run, attempt, revision, recovery_kind=kind))
 
     def collect_one(row):
         key = (row['run_id'], row['run_attempt'], row['index'])
         if key in memo:
             return memo[key]
-        run, jobs, artifacts, source = cached_snapshot(*key[:2], row.get('recovery_revision'))
+        run, jobs, artifacts, source = cached_snapshot(*key[:2], row.get('recovery_revision'), row.get('recovery_kind'))
         require({k: row[k] for k in FIELDS} == task_binding(row['index'], row['batch'], run, jobs),
                 'Selected task job differs from the original API inventory')
         stamp = f'{key[0]}/attempt-{key[1]}'
@@ -310,6 +330,8 @@ def collect(selection_path, snapshots, archives, output):
                   'status': 'pending', 'complete_array_verified': False}
         if 'recovery_revision' in row:
             result.update(recovery_revision=row['recovery_revision'], missing_output_parent=row['missing_output_parent'])
+            if 'recovery_kind' in row:
+                result['recovery_kind'] = row['recovery_kind']
         if job['status'] != 'completed':
             result['pending_reason'] = 'job_'+job['status']
             memo[key] = result
@@ -340,13 +362,14 @@ def collect(selection_path, snapshots, archives, output):
         if 'missing_output_parent' in row:
             missing = row['missing_output_parent']
             prior_run, prior_jobs, prior_artifacts, _ = cached_snapshot(missing['run_id'], missing['run_attempt'], None)
-            from . import marhl_missing_output as recovery
+            recovery = recovery_adapter(row.get('recovery_kind'))
             recovery.validate_missing_parent(prior_run, next(j for j in prior_jobs if j['id'] == missing['job_id']),
                                              prior_artifacts, missing)
             prior = collect_one(missing)
             require(prior.get('pending_reason') == 'missing_artifact' and 'artifact_id' not in prior,
                     'Missing-output parent no longer has the recorded absent output')
-            result['cancelled_parent_job_preserved'] = missing['job_id']
+            parent_key = 'failed_parent_job_preserved' if row.get('recovery_kind') == 'failed_output' else 'cancelled_parent_job_preserved'
+            result[parent_key] = missing['job_id']
         if 'previous' in row:
             parent = collect_one(row['previous'])
             require('artifact_id' in parent, 'Original parent artifact is required')

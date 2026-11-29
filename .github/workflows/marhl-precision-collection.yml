@@ -1,9 +1,9 @@
-name: Marhl missing-output recovery and complete case audit
+name: Marhl failed-preparation recovery and complete case audit
 permissions:
   contents: read
 on:
   push:
-    branches: [kinetics-marhl-no-output-recovery]
+    branches: [kinetics-marhl-failed-output-recovery]
   pull_request:
     paths:
       - 'python/grn_memory/marhl_collection.py'
@@ -12,6 +12,10 @@ on:
       - 'python/tests/test_marhl_collection.py'
       - 'python/tests/test_marhl_cases.py'
       - 'python/grn_memory/marhl_missing_output.py'
+      - 'python/grn_memory/marhl_failed_output.py'
+      - 'python/scripts/run_marhl_failed_output.py'
+      - 'python/tests/test_marhl_failed_output.py'
+      - 'python/tests/test_marhl_failed_transport.py'
       - 'python/scripts/run_marhl_missing_output.py'
       - 'python/tests/test_marhl_missing_output.py'
       - '.github/workflows/marhl-precision-collection.yml'
@@ -21,7 +25,7 @@ on:
         type: choice
         options: [validate, compute]
         default: validate
-        description: Validate or recover all sixteen cancelled tasks with absent outputs
+        description: Validate or recover all five original metadata failures with absent outputs
       resume_run:
         type: string
         default: ''
@@ -64,7 +68,7 @@ jobs:
         run: >-
           .venv-marhl-audit/bin/python -B -m pytest -q
           tests/test_marhl_collection.py tests/test_marhl_cases.py
-          tests/test_marhl_missing_output.py tests/test_marhl_precision.py
+          tests/test_marhl_missing_output.py tests/test_marhl_failed_output.py tests/test_marhl_failed_transport.py tests/test_marhl_precision.py
           tests/test_marhl_cloud.py tests/test_marhl_checkpoints.py
           tests/test_marhl_full_controls.py tests/test_taylor_checkpoints.py tests/test_taylor_reference.py
           --junitxml=results/marhl-collection-tests.xml
@@ -72,6 +76,8 @@ jobs:
         run: .venv-marhl-audit/bin/python -B scripts/collect_marhl_precision.py check
       - name: Verify every original missing-output job and frozen numerical source
         run: .venv-marhl-audit/bin/python -B scripts/run_marhl_missing_output.py check
+      - name: Verify all five failed preparation jobs and the complete original scope
+        run: .venv-marhl-audit/bin/python -B scripts/run_marhl_failed_output.py check
       - name: Select all original missing-output tasks or an explicit checkpoint continuation
         id: selection
         env:
@@ -82,7 +88,7 @@ jobs:
           if [[ -n "$PARENT_RUN" ]]; then
             resume_args=(--resume-run "$PARENT_RUN")
           fi
-          .venv-marhl-audit/bin/python -B scripts/run_marhl_missing_output.py select \
+          .venv-marhl-audit/bin/python -B scripts/run_marhl_failed_output.py select \
             --task-indices "$TASK_INDICES" "${resume_args[@]}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -130,7 +136,7 @@ jobs:
             resume_args=(--resume-run "$PARENT_RUN")
           fi
           timeout --signal=TERM --kill-after=30s 18000s \
-            .venv-marhl/bin/python -u -B scripts/run_marhl_missing_output.py compute \
+            .venv-marhl/bin/python -u -B scripts/run_marhl_failed_output.py compute \
             --task "$TASK" "${resume_args[@]}" --output results/marhl-missing-output-task
       - uses: actions/upload-artifact@v4
         if: always()
