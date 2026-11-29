@@ -1,18 +1,22 @@
 # Bounded storage for the complete Ciliberto audit
 
-The refreshed 27 November 2026 snapshot contains **198 original ZIPs totaling
-486,059,082,836 bytes**. The previous 177-archive plan is retained verbatim in
-`prior-plan.json`; validation requires every earlier artifact identity and the
+The refreshed 29 November 2026 snapshot contains **255 original ZIPs totaling
+620,592,776,018 bytes**. All 256 original computation jobs are terminal. The
+previous 198-archive plan is retained verbatim in `prior-plan.json`; its earlier
+177-archive ancestor is retained in `ancestry/plan-177-archives.json` with its
+original checksum. Validation requires every earlier artifact identity and the
 complete original partition selection to remain unchanged. Downloading and
 extracting every archive into the persistent local cache cannot fit. These
 scripts change transport and cache lifetime; the models, solvers, environments,
 requests, grids, numerical comparisons, and case scoring remain unchanged.
 
 The complete scientific selection is still **256 partitions / 6,859 later
-controls / 7,334 total branches / 74 cases**. The snapshot explicitly retains 57
-pending partitions and partition 43's missing artifact. GitHub reports that its
-runner lost communication and its upload step was skipped. That is missing
-evidence, not a numerical failure result.
+controls / 7,334 total branches / 74 cases**. No original partition is pending.
+Partition 43's missing original artifact remains explicit: its original runner
+lost communication and skipped the upload. A [separate recovery run](https://github.com/m9h/GRN_ODE/actions/runs/45906265133)
+produced that partition, whose [frozen audit passes all 27 branches](https://github.com/m9h/sf-cogsci-ingressing-minds/blob/4a0c0044b804120824a90bcfe241ccb58c0a11dd/docs/evidence/ciliberto-recovered-output43-audit-20261128.json).
+The recovery is retained separately from this original-run archive inventory.
+Terminal job status and output availability do not establish a numerical pass.
 
 ## Preservation
 
@@ -22,11 +26,17 @@ scope with the existing frozen collectors. The new workflow's `partitions`
 input selects archive transfers only. Its default `[0]` is a transport pilot;
 it cannot reduce the scientific selection or produce a case pass.
 
-Partition 0 already has an accepted cloud preservation job. Partition 194 has
-a separate local transfer pilot using the same transport code. Check their
-current receipts before selecting a new transfer batch; omit archives already
-preserved or covered by an accepted pending job. Capturing 198 archive records
-does not mean those archives have been preserved or scientifically audited.
+`next-transfers.json` identifies the **55 new original outputs**: partition 199
+and partitions 202–255, totaling 129,616,111,649 bytes. This set excludes every
+index in the accepted 196-transfer run and the separate transfers for partitions
+0, 194, 200 and 201. Partition 43's recovery follows its own preservation path.
+The new set is a transport plan, not an executed batch or a reduced scientific
+selection. Before dispatching, inspect existing jobs and receipts and submit
+only outputs that have no accepted transfer. Retain the remaining planned
+indices explicitly when scheduling a smaller transfer batch.
+
+Capturing 255 archive records does not mean those archives have been preserved
+or scientifically audited. The full 74-case replay remains required.
 
 Each cloud job downloads one original artifact and verifies its exact size and
 SHA-256. `archive_release_chunks.py` publishes it in 500 MiB pieces, checks

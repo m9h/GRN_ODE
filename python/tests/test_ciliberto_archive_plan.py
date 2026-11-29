@@ -4,12 +4,36 @@ import pytest
 from scripts import preserve_ciliberto_archives as courier
 
 
-def test_complete_source_scope_and_all_198_archive_identities():
+def test_complete_source_scope_and_all_255_archive_identities():
     result = courier.validate()
-    assert result['archives'] == 198 and result['bytes'] == 486059082836
+    assert result['archives'] == 255 and result['bytes'] == 620592776018
     assert result['full_scientific_partitions'] == 256
     assert result['full_scientific_branches'] == 7334
     assert result['numerical_integrations_performed'] == 0
+    jobs = courier.transport.read(courier.INPUTS / 'api/jobs.json')['jobs']
+    assert len(jobs) == 257 and all(job['status'] == 'completed' for job in jobs)
+
+
+def test_terminal_transfers_exclude_already_accepted_and_separate_work():
+    transfer = courier.transport.read(courier.INPUTS / 'next-transfers.json')
+    assert transfer['archive_plan_sha256'] == courier.PLAN_SHA
+    indices = transfer['new_transfer_indices']
+    assert indices == [199] + list(range(202, 256))
+    rows = courier.selected_rows(indices)
+    assert len(rows) == len({row['artifact']['id'] for row in rows}) == 55
+    previous = set(transfer['accepted_previous_indices'])
+    separate = set(transfer['separate_preserved_or_in_progress_indices'])
+    assert len(previous) == 196 and separate == {0, 194, 200, 201}
+    assert not (set(indices) & (previous | separate))
+    assert set(indices) | previous | separate == set(range(256)) - {43}
+    assert sum(row['artifact']['size_in_bytes'] for row in rows) == transfer['new_archive_bytes'] == 129616111649
+    assert transfer['original_scientific_branches'] == 7334 and transfer['selected_cases'] == 74
+
+
+def test_177_archive_ancestor_is_retained_with_its_original_checksum():
+    prior = courier.transport.read(courier.INPUTS / 'prior-plan.json')
+    assert courier.transport.digest(courier.INPUTS / 'ancestry/plan-177-archives.json') == prior['parent_capture']['plan_sha256']
+    assert prior['archive_count'] == 198
 
 
 def test_transfer_pilot_retains_full_required_inventory():

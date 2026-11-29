@@ -13,17 +13,17 @@ sys.path.insert(0, str(ROOT))
 from scripts import archive_release_chunks as transport
 
 INPUTS = ROOT / 'results/catalog-breaking-ciliberto-archive-preservation-20261126'
-PLAN_SHA = '95709d654abdce1fcea4610b9f92746e4de309175663f6ca310aa2f12097a924'
-PRIOR_PLAN_SHA = '60f3c1f1e7e40aae487fbd9b6377c35d9675aa6726b24328045cc26d202a54b2'
+PLAN_SHA = 'ae28c9121ea125ed312229a71a0b8eae250da099e397505c6ec4569a7f6ab067'
+PRIOR_PLAN_SHA = '95709d654abdce1fcea4610b9f92746e4de309175663f6ca310aa2f12097a924'
 
 
 def validate_capture_ancestry(plan):
     """Newly available archives cannot replace or omit earlier identities."""
     reference = plan['parent_capture']
     transport.require(reference == {
-        'source_revision': 'b19f222cb6a83f4f4f07ec4b639adc0359b7cbfd',
+        'source_revision': 'ef123e2bac9c0a92d542af50d5de33822fb53b2d',
         'plan_file': 'prior-plan.json', 'plan_sha256': PRIOR_PLAN_SHA,
-        'archive_count': 177, 'archive_bytes': 434442559593}, 'Prior archive capture identity differs')
+        'archive_count': 198, 'archive_bytes': 486059082836}, 'Prior archive capture identity differs')
     path = INPUTS / 'prior-plan.json'
     transport.require(transport.digest(path) == PRIOR_PLAN_SHA, 'Prior archive plan changed')
     prior = transport.read(path)
