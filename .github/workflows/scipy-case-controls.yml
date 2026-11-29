@@ -1,50 +1,37 @@
-name: Complete Radau native case controls
+name: Fuss complete request scheduling
 
 on:
   push:
-    branches: ['**']
-    paths:
-      - '.github/workflows/scipy-case-controls.yml'
-      - 'python/grn_memory/scipy_case_partitions.py'
-      - 'python/grn_memory/scipy_breaking_recovery.py'
-      - 'python/scripts/*scipy_case*.py'
-      - 'python/scripts/*scipy_breaking*.py'
-      - 'python/tests/test_scipy*.py'
+    branches: [kinetics-fuss-request-scheduling]
   pull_request:
     paths:
       - '.github/workflows/scipy-case-controls.yml'
-      - 'python/grn_memory/scipy_case_partitions.py'
-      - 'python/grn_memory/scipy_breaking_recovery.py'
-      - 'python/scripts/*scipy_case*.py'
-      - 'python/scripts/*scipy_breaking*.py'
-      - 'python/tests/test_scipy*.py'
+      - 'python/scripts/fuss_request_runner.py'
+      - 'python/tests/test_fuss_request_runner.py'
+      - 'python/results/catalog-breaking-fuss-request-scheduling-20261129/**'
   workflow_dispatch:
     inputs:
       operation:
         type: choice
         options: [test, compute]
         default: test
-        description: Validate the workflow or compute the declared full case inventory
-      partition_indices:
+        description: Validate or compute an explicit batch of the unchanged full experiment
+      job_indices:
         type: string
-        default: '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]'
-        description: Original partition indices; this never changes the full experiment scope
-      resume_run:
-        type: string
-        default: '0'
-        description: Completed parent workflow run, or zero for a fresh execution
+        default: '[0,54]'
+        description: Up to 256 fixed job indices; the default is one native batch and one Radau request
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   validation:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
       indices: ${{ steps.selection.outputs.indices }}
@@ -55,38 +42,42 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Fetch the original numerical producer
+        run: git fetch --no-tags --depth=1 origin 1e09feb192eed1c7be6e59f5771518e49906f026
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12.13'
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --python python --locked --extra test --extra jaxkineticmodel --extra delay
-      - id: selection
-        name: Validate original partition indices
-        env:
-          REQUESTED_INDICES: ${{ inputs.partition_indices }}
-          PARENT_RUN: ${{ inputs.resume_run || '0' }}
+      - name: Verify full scope and exact original runtime before scheduling
         run: |
-          uv run --locked --extra test --extra jaxkineticmodel --extra delay python - <<'PY'
-          import json, os, re
-          from pathlib import Path
-          from grn_memory.scipy_case_partitions import load_experiment, selected_branches
-          plan, inventory, *_ = load_experiment(Path('results/catalog-breaking-fuss-full-case-plan-20261116'))
-          indices = json.loads(os.environ['REQUESTED_INDICES']) if os.environ['REQUESTED_INDICES'] else list(range(plan['shard_count']))
-          assert isinstance(indices, list) and indices and len(indices) == len(set(indices))
-          assert all(type(i) is int for i in indices)
-          for index in indices:
-              selected_branches(inventory, plan['shard_count'], index)
-          assert re.fullmatch(r'0|[1-9][0-9]*', os.environ['PARENT_RUN'])
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write('indices=' + json.dumps(indices, separators=(',', ':')) + '\n')
-          PY
-      - name: Test complete inventory, numerical controls and archived evidence
-        run: uv run --locked --extra test --extra jaxkineticmodel --extra delay python -m pytest -q
+          uv run --locked --extra test --extra jaxkineticmodel --extra delay python -B -c \
+            'from scripts.fuss_request_runner import context; c=context(live_environment=True); print(c["plan"]["full_scope"])'
+      - name: Test original mathematics, request equivalence and retained evidence
+        run: >-
+          uv run --locked --extra test --extra jaxkineticmodel --extra delay python -B -m pytest -q
+          tests/test_fuss_request_runner.py tests/test_scipy_breaking_controls.py
+          tests/test_scipy_case_resume.py tests/test_scipy_case_partitions.py
+          tests/test_scipy_breaking_case_audit.py tests/test_scipy_case_collection.py
+          --junitxml=results/fuss-request-tests.xml
+      - name: Select actual jobs from the complete immutable request inventory
+        id: selection
+        env:
+          REQUESTED_INDICES: ${{ inputs.job_indices || '[0,54]' }}
+        run: >-
+          uv run --locked --extra test --extra jaxkineticmodel --extra delay python -B
+          scripts/fuss_request_runner.py select --job-indices "$REQUESTED_INDICES" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuss-request-validation
+          path: python/results/fuss-request-tests.xml
+          if-no-files-found: warn
   compute:
-    if: ${{ inputs.operation == 'compute' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'compute' }}
     needs: validation
-    name: scipy-case-partition-${{ matrix.index }}
-    runs-on: ubuntu-latest
+    name: fuss-request-job-${{ matrix.index }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
       fail-fast: false
@@ -97,8 +88,7 @@ jobs:
       run:
         working-directory: python
     env:
-      PARTITION_INDEX: ${{ matrix.index }}
-      PARENT_RUN: ${{ inputs.resume_run }}
+      JOB_INDEX: ${{ matrix.index }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -109,27 +99,21 @@ jobs:
           python-version: '3.12.13'
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --python python --locked --extra test --extra jaxkineticmodel --extra delay
-      - name: Verify all parent checkpoints before any integration
-        if: ${{ inputs.resume_run != '0' }}
+      - name: Bind actual job and run only its original unfinished requests
         run: >-
-          uv run --locked --extra test --extra jaxkineticmodel --extra delay python scripts/restore_scipy_case_partition.py
-          --run "$PARENT_RUN" --shard-index "$PARTITION_INDEX"
-          --inputs results/catalog-breaking-fuss-full-case-plan-20261116
-          --output "results/scipy-case-parts/partition-$PARTITION_INDEX"
-      - name: Compute every selected full trajectory with preserved checkpoints
-        run: |
-          resume=()
-          if [ "$PARENT_RUN" != 0 ]; then resume=(--resume); fi
-          timeout --signal=TERM --kill-after=60s 17400s \
-            uv run --locked --extra test --extra jaxkineticmodel --extra delay python scripts/run_scipy_case_partition.py \
-            --inputs results/catalog-breaking-fuss-full-case-plan-20261116 \
-            --output "results/scipy-case-parts/partition-$PARTITION_INDEX" \
-            --shard-index "$PARTITION_INDEX" --budget-seconds 16800 "${resume[@]}"
+          timeout --signal=TERM --kill-after=60s 19800s
+          uv run --locked --extra test --extra jaxkineticmodel --extra delay python -u -B
+          scripts/fuss_request_runner.py compute --job "$JOB_INDEX" --output results/fuss-request-output
       - uses: actions/upload-artifact@v4
-        if: ${{ always() }}
+        if: always()
         with:
-          name: scipy-cases-BIOMD0000000069-partition-${{ matrix.index }}-attempt-${{ github.run_attempt }}
-          path: python/results/scipy-case-parts/partition-${{ matrix.index }}/
-          if-no-files-found: warn
+          name: fuss-requests-job-${{ matrix.index }}-attempt-${{ github.run_attempt }}
+          path: |
+            python/results/fuss-request-output/
+            !python/results/fuss-request-output/**/*.pending.npz
+            !python/results/fuss-request-output/**/*.tmp
+            !python/results/fuss-request-output/**/*.lock
+          include-hidden-files: true
+          if-no-files-found: error
           compression-level: 0
           retention-days: 90
