@@ -1,0 +1,55 @@
+# Numerical audits of preserved Ciliberto outputs
+
+The full computation produces hundreds of gigabytes of original trajectory
+archives. This worker reconstructs and audits one preserved archive at a time
+on a cloud runner. Its four-way scheduling limit and 16 GiB temporary-storage
+budget bound local resource use. It runs no differential-equation integrations.
+
+The first receipt inventory covers 66 original partitions, indices 1–67 except
+43, representing 161,414,938,921 original bytes. The three receipt audits and
+their independent manifest checks are recorded in `plan.json`; every receipt is
+retained verbatim in `archive-index.json`. Each worker checks the original ZIP
+size and SHA-256, every extracted payload file, and the complete numerical
+partition with the existing `collect_ciliberto_later_controls.verify_partition`.
+That validator reloads the arrays, applies the original comparisons, and
+recomputes response windows. Matching a publisher's success status is insufficient.
+
+The equations, environments, sample grids, integration requests, comparison
+criteria and case-scoring code remain fixed at
+`012f6dbb7d0734876bda9e349149bf658c5504b9`. A source check rejects changes to
+existing Python code, environment files or original inputs. Only this new
+orchestration, its tests and its scheduling metadata may differ. Tests compare
+the worker's results with the original partition validator for agreeing,
+disagreeing and interrupted synthetic trajectories, including all unstarted
+branches. No synthetic test result is reported as a scientific finding.
+
+The workflow's `partitions` input selects archive audit jobs only. Its default
+`[1]` is a real-output pilot, not a smaller scientific selection. Every job loads
+and retains the full scope: **256 original control partitions, 6,859 later
+controls, 7,334 total branches and 74 selected cases**. Original partition 43's
+missing artifact and its separately audited recovery remain distinct. Original
+partitions 0, 194, 200 and 201 also retain their separate preservation records.
+Their absence from this first receipt batch does not remove them from the audit.
+
+Each job retains `partition-audit.json`, `audit-summary.json`, the full scope,
+input validation and source hashes. Failed numerical comparisons and incomplete
+integrations remain in successful audit outputs; a successful job means the
+available evidence was checked. Corrupt or missing evidence fails the audit.
+Only generated reconstruction and extraction files are removed. Published
+original archives and previous evidence are retained.
+
+The complete case replay remains required after all evidence is assembled.
+This worker never claims case recovery or a whole-model pass. A fixed source
+revision, accepted workflow run, actual job and original archive identity must
+be bound before collecting a result. Do not resubmit an already accepted job
+merely because it is queued or an observation timed out.
+
+```sh
+uv run --locked --extra test --extra jaxkineticmodel \
+  python scripts/audit_ciliberto_release_partition.py check
+
+uv run --locked --extra test --extra jaxkineticmodel \
+  python scripts/audit_ciliberto_release_partition.py audit \
+  --partition 1 --inputs /path/to/pinned-original-inputs \
+  --output /path/to/new-audit --scratch /path/to/private-scratch
+```
