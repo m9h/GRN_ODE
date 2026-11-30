@@ -1,5 +1,6 @@
 """Compare the archive worker against the existing validators, without integration."""
 from contextlib import nullcontext
+from copy import deepcopy
 import hashlib
 import subprocess
 
@@ -11,6 +12,31 @@ from test_ciliberto_full_case_audit import stage_fixture
 from test_ciliberto_later_controls import context, synthetic, save
 from test_ciliberto_later_collection import branch, interrupt
 from test_ciliberto_release_chunks import FakeGitHub
+
+
+def test_expanded_real_capture_preserves_all_old_receipts_and_full_scientific_scope():
+    plan = worker.read(worker.INPUTS/'plan.json')
+    receipts = worker.read(worker.INPUTS/'archive-index.json')
+    worker.validate_expansion(plan,receipts)
+    assert len(plan['available_original_partitions']) == len(receipts['controls']) == 200
+    assert (plan['required_original_partitions'],plan['required_full_case_branches'],plan['required_cases']) == (256,7334,74)
+    previous = worker.read(worker.INPUTS/'prior-plan.json')
+    before = {r['index'] for r in previous['available_original_partitions']}
+    after = {r['index'] for r in plan['available_original_partitions']}
+    assert len(after-before)==134 and before<after
+
+
+@pytest.mark.parametrize('change',['omitted_archive','replaced_receipt','old_source','scope'])
+def test_expansion_cannot_replace_accepted_evidence_or_shrink_the_original_goal(change):
+    plan = deepcopy(worker.read(worker.INPUTS/'plan.json'))
+    receipts = deepcopy(worker.read(worker.INPUTS/'archive-index.json'))
+    if change == 'omitted_archive':plan['available_original_partitions'].pop(0)
+    elif change == 'replaced_receipt':
+        key = next(iter(worker.read(worker.INPUTS/'prior-archive-index.json')['controls']))
+        receipts['controls'][key]['archive_bytes'] += 1
+    elif change == 'old_source':plan['parent_audit']['source_revision']='0'*40
+    else:plan['required_cases']=73
+    with pytest.raises(ValueError):worker.validate_expansion(plan,receipts)
 
 
 @pytest.mark.parametrize('indices', [[], [True], [1, 1], [-1], [256], [43], [0], [1.0], '1'])

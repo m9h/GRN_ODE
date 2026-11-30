@@ -23,7 +23,7 @@ from scripts import preserve_ciliberto_archives as courier
 read, digest, require, write = transport.read, transport.digest, transport.require, transport.write_new
 FROZEN_SOURCE = '012f6dbb7d0734876bda9e349149bf658c5504b9'
 INPUTS = ROOT / 'results/catalog-breaking-ciliberto-release-audit-20261129'
-PLAN_SHA = '447b0d861f1b1e23492e49dc715b6c68573285a651b82fd58a40b97c4ec28634'
+PLAN_SHA = 'a4c47b64266c2e0cf3d828cc9ed373cbfba2ccad44e117393e4d83fedd754ff1'
 ALLOWED_ADDITIONS = {'python/scripts/audit_ciliberto_release_partition.py',
                      'python/tests/test_ciliberto_release_partition.py'}
 
@@ -40,6 +40,29 @@ def check_source():
             'orchestrator_sha256': digest(Path(__file__)),
             'frozen_module_sha256': {Path(m.__file__).name: digest(Path(m.__file__))
                                     for m in (transport, full, collector, courier)}}
+
+
+def validate_expansion(plan, receipts):
+    """The new capture retains every receipt used by already accepted audits."""
+    require(plan['parent_audit'] == {
+        'source_revision': '9a72069c47a0b3aef5c59aa2caccc89b919d69e2',
+        'plan_sha256': '447b0d861f1b1e23492e49dc715b6c68573285a651b82fd58a40b97c4ec28634',
+        'archive_index_sha256': '00d0d96e95708e01fc408926ca58c32b1485331f43be60266970199a8610094f',
+        'available_archives': 66}, 'Original accepted audit identity differs')
+    require(digest(INPUTS/'prior-plan.json') == plan['parent_audit']['plan_sha256']
+            and digest(INPUTS/'prior-archive-index.json') == plan['parent_audit']['archive_index_sha256'],
+            'Original accepted audit inputs changed')
+    previous = read(INPUTS/'prior-plan.json')
+    previous_receipts = read(INPUTS/'prior-archive-index.json')['controls']
+    require(len(previous['available_original_partitions']) == len(previous_receipts) == 66,
+            'Original receipt inventory differs')
+    current = {row['index']:row for row in plan['available_original_partitions']}
+    require(all(current.get(row['index']) == row for row in previous['available_original_partitions'])
+            and all(receipts['controls'].get(key) == value for key,value in previous_receipts.items()),
+            'A previously accepted archive or receipt was omitted or replaced')
+    for key in ('frozen_numerical_source_revision','archive_plan_sha256','required_original_partitions',
+                'required_later_control_branches','required_full_case_branches','required_cases'):
+        require(plan[key] == previous[key], 'Original scientific scope changed')
 
 
 def bound_inventory():
@@ -63,9 +86,10 @@ def bound_inventory():
     selection = collector.bind_selection(context[0], run, jobs)
     require(selection == read(courier.INPUTS / 'selection.json'), 'Full original selection differs')
     receipts = read(INPUTS / 'archive-index.json')
+    validate_expansion(plan, receipts)
     available = plan['available_original_partitions']
-    require(len(available) == len({r['index'] for r in available}) == 66
-            and set(receipts) == {'controls'} and len(receipts['controls']) == 66,
+    require(len(available) == len({r['index'] for r in available}) == 200
+            and set(receipts) == {'controls'} and len(receipts['controls']) == 200,
             'Available receipt inventory differs')
     for item in available:
         original = archive_plan['selected'][item['index']]['artifact']

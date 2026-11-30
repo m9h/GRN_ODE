@@ -5,14 +5,22 @@ archives. This worker reconstructs and audits one preserved archive at a time
 on a cloud runner. Its four-way scheduling limit and 16 GiB temporary-storage
 budget bound local resource use. It runs no differential-equation integrations.
 
-The first receipt inventory covers 66 original partitions, indices 1–67 except
-43, representing 161,414,938,921 original bytes. The three receipt audits and
-their independent manifest checks are recorded in `plan.json`; every receipt is
-retained verbatim in `archive-index.json`. Each worker checks the original ZIP
+The expanded receipt inventory covers 200 original partitions, representing
+485,561,236,677 original bytes. The receipt audits and independent manifest
+checks are recorded in `plan.json`; every receipt is retained verbatim in
+`archive-index.json`. These transport checks establish archive availability;
+they do not establish numerical agreement. Each worker checks the original ZIP
 size and SHA-256, every extracted payload file, and the complete numerical
 partition with the existing `collect_ciliberto_later_controls.verify_partition`.
 That validator reloads the arrays, applies the original comparisons, and
 recomputes response windows. Matching a publisher's success status is insufficient.
+
+The earlier 66-receipt configuration remains fixed at
+`9a72069c47a0b3aef5c59aa2caccc89b919d69e2`. Its exact inputs are retained in
+`prior-plan.json` and `prior-archive-index.json`. The expansion rejects changes
+to any of those receipts or to the original scientific scope. The 134 newly
+available archive audits exclude all 66 already submitted under that source.
+Existing runs and their results must continue to use their original source.
 
 The equations, environments, sample grids, integration requests, comparison
 criteria and case-scoring code remain fixed at
@@ -24,12 +32,12 @@ disagreeing and interrupted synthetic trajectories, including all unstarted
 branches. No synthetic test result is reported as a scientific finding.
 
 The workflow's `partitions` input selects archive audit jobs only. Its default
-`[1]` is a real-output pilot, not a smaller scientific selection. Every job loads
+`[68]` selects one newly available archive. Every job loads
 and retains the full scope: **256 original control partitions, 6,859 later
 controls, 7,334 total branches and 74 selected cases**. Original partition 43's
 missing artifact and its separately audited recovery remain distinct. Original
 partitions 0, 194, 200 and 201 also retain their separate preservation records.
-Their absence from this first receipt batch does not remove them from the audit.
+Their absence from this receipt batch does not remove them from the audit.
 
 Each job retains `partition-audit.json`, `audit-summary.json`, the full scope,
 input validation and source hashes. Failed numerical comparisons and incomplete
@@ -50,6 +58,6 @@ uv run --locked --extra test --extra jaxkineticmodel \
 
 uv run --locked --extra test --extra jaxkineticmodel \
   python scripts/audit_ciliberto_release_partition.py audit \
-  --partition 1 --inputs /path/to/pinned-original-inputs \
+  --partition 68 --inputs /path/to/pinned-original-inputs \
   --output /path/to/new-audit --scratch /path/to/private-scratch
 ```
