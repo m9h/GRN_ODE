@@ -247,7 +247,8 @@ def source_files(ctx):
              if not name.startswith('jaxkineticmodel/')}
     files.update({'python/'+str((INPUTS/name).relative_to(ROOT)):digest(INPUTS/name)
                   for name in (*partitions.SOURCE_FILES,'execution-plan.json')})
-    own = [Path(__file__).relative_to(ROOT.parent).as_posix(),WORKFLOW]
+    own = [Path(__file__).relative_to(ROOT.parent).as_posix(),
+           'python/scripts/collect_fuss_requests.py',WORKFLOW]
     own += ['python/'+str((BINDINGS/name).relative_to(ROOT)) for name in
             ('binding.json',*read(BINDINGS/'binding.json')['files'])]
     files.update({name:digest(ROOT.parent/name) for name in own})

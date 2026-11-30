@@ -57,21 +57,45 @@ still exceed that limit; no completion-time guarantee is made.
 
 ## Implementation status
 
-The immutable schedule, worker, exact runtime/source admission checks, and
-per-request full-array verifier are implemented. The focused local gate passes
-**153 tests** across the new worker and the existing numerical, partition,
-continuation and collection suites. Synthetic parity tests compare every new
-request with the original branch runner, including final-sample disagreement,
-solver exceptions and incorrect observation grids. Synthetic data are never
-reported as biochemical results.
+The immutable schedule, worker, exact runtime/source admission checks,
+per-request full-array verifier, artifact collector and complete-case assembly
+are implemented. Local tests cover both the scheduling layer and the existing
+numerical, partition, continuation and collection suites. Synthetic parity tests
+compare every new request with the original branch runner, including final-sample
+disagreement, solver exceptions and incorrect observation grids. Assembly tests
+send merged old/new arrays through the unchanged branch auditor and preserve
+agreement, disagreement and failure outcomes. Synthetic data are never reported
+as biochemical results.
 
-**Cloud-output collection and complete-case assembly are still required.**
-They must bind actual workflow artifacts, preserve all original completed arrays
-and interrupted histories, recompute the four-request branch comparisons, and
-run the unchanged complete eighteen-case audit. The workflow has not been
-dispatched, its Linux gate has not yet run, and no new simulation is claimed.
-Do not start a production batch until its artifact collection is reviewable and
-validated. This is a partial implementation of the complete recovery workflow.
+`scripts/collect_fuss_requests.py` binds the actual matrix, matching successful
+Linux gate, exact source revision, job attempt and original parent identities.
+Only a terminal job supplies an artifact; other jobs in its run may remain
+queued. Every original ZIP is retained and checked against its GitHub size and
+SHA-256. Extraction rejects unexpected, duplicate, nonregular and escaping paths;
+every extracted byte is checked against the archive before numerical validation.
+
+The collector retains all 1,801 scheduled jobs in its coverage accounting.
+Unsubmitted jobs, missing artifacts, interrupted integrations and preparation
+failures cannot become completed numerical failures. An array saved just before
+a hard interruption is retained without claiming completion if its task report
+was not finalized. Complete arrays saved before an execution-index update can
+be recovered through the original full-array validator. No automatic rerun or
+duplicate job is accepted; a later continuation must explicitly reuse completed
+tasks and preserve the preceding attempt.
+
+Complete-case assembly requires a final completed-or-failed outcome for every
+unfinished request. It rechecks the 1,785 original arrays and original records,
+preserves their bytes and prior interrupted histories, and recomputes every
+branch comparison. Its 32 partition reports identify the actual assembly source
+separately from the original numerical producer. A separate provenance manifest
+links every branch to its original records and collected jobs. The unchanged
+complete eighteen-case auditor then determines case outcomes. Numerical failures
+remain negative evidence; no missing computation is invented to fill a case.
+
+Real cloud-output validation remains required before the full production batch.
+A matching Linux gate and the default 33-request pilot must be verified before
+scheduling the remaining fixed jobs. No new scientific result is claimed by
+implementing or testing the collection code.
 
 ## Local verification
 
@@ -82,7 +106,8 @@ uv run --locked --extra test --extra jaxkineticmodel --extra delay \
   python -B scripts/fuss_request_runner.py check
 uv run --locked --extra test --extra jaxkineticmodel --extra delay \
   python -B -m pytest -q \
-  tests/test_fuss_request_runner.py tests/test_scipy_breaking_controls.py \
+  tests/test_fuss_request_runner.py tests/test_fuss_request_collection.py \
+  tests/test_scipy_breaking_controls.py \
   tests/test_scipy_case_resume.py tests/test_scipy_case_partitions.py \
   tests/test_scipy_breaking_case_audit.py tests/test_scipy_case_collection.py
 ```
@@ -92,3 +117,31 @@ runtime metadata and the unchanged scientific sources. Production explicitly
 uses `context(live_environment=True)`; there is no CLI option to bypass it.
 Original ZIPs, raw outputs, failure records and completed array bytes must remain
 available for the subsequent complete collection and case replay.
+
+## Collecting an accepted run
+
+After dispatching exactly once, record the actual run ID, source revision and
+selected job indices in a request file. `bind` waits for neither jobs nor artifacts:
+it refuses the request until the actual matrix and successful gate exist. For
+example, replace the run ID and source with the verified accepted identities:
+
+```json
+{"source_revision":"<exact published Git SHA>",
+ "submissions":[{"run_id":123,"job_indices":[0,54]}]}
+```
+
+```sh
+uv run --locked --extra test --extra jaxkineticmodel --extra delay \
+  python -B scripts/collect_fuss_requests.py bind \
+  --selection accepted-request.json --output bound-selection.json
+uv run --locked --extra test --extra jaxkineticmodel --extra delay \
+  python -B scripts/collect_fuss_requests.py collect \
+  --selection bound-selection.json --output new-collection-snapshot \
+  --archives retained-original-zips --assemble
+```
+
+Each collection snapshot is new. The archive directory can be reused: existing
+ZIPs are reverified, and no archive is silently replaced. `--assemble` runs only
+when the entire original request union is ready; it cannot promote a pilot into
+an eighteen-case result. These commands collect and audit evidence; they neither
+dispatch workflows nor integrate an ODE.

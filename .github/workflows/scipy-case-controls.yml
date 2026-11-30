@@ -7,7 +7,9 @@ on:
     paths:
       - '.github/workflows/scipy-case-controls.yml'
       - 'python/scripts/fuss_request_runner.py'
+      - 'python/scripts/collect_fuss_requests.py'
       - 'python/tests/test_fuss_request_runner.py'
+      - 'python/tests/test_fuss_request_collection.py'
       - 'python/results/catalog-breaking-fuss-request-scheduling-20261129/**'
   workflow_dispatch:
     inputs:
@@ -56,7 +58,7 @@ jobs:
       - name: Test original mathematics, request equivalence and retained evidence
         run: >-
           uv run --locked --extra test --extra jaxkineticmodel --extra delay python -B -m pytest -q
-          tests/test_fuss_request_runner.py tests/test_scipy_breaking_controls.py
+          tests/test_fuss_request_runner.py tests/test_fuss_request_collection.py tests/test_scipy_breaking_controls.py
           tests/test_scipy_case_resume.py tests/test_scipy_case_partitions.py
           tests/test_scipy_breaking_case_audit.py tests/test_scipy_case_collection.py
           --junitxml=results/fuss-request-tests.xml
