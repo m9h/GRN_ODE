@@ -48,6 +48,9 @@ def recovery_adapter(kind=None):
     if kind is None:
         from . import marhl_missing_output
         return marhl_missing_output
+    if kind == 'terminal_output':
+        from . import marhl_terminal_output
+        return marhl_terminal_output
     require(kind == 'failed_output', 'Unknown recovery kind')
     from . import marhl_failed_output
     return marhl_failed_output
@@ -231,7 +234,7 @@ def verify_task(directory, row, plan, inventory):
             'Executed parent differs from the fixed selection')
     evidence = directory/'evidence'
     if execution['status'] == 'preparation_failed':
-        require(row.get('recovery_kind') == 'failed_output' and not evidence.exists(),
+        require(row.get('recovery_kind') in ('failed_output', 'terminal_output') and not evidence.exists(),
                 'Unbound preparation failure must not contain numerical evidence')
         return {'status': 'preparation_failed', 'complete_array_verified': False, 'checkpoint': None,
                 'execution_status': execution['status'], 'error': execution['error']}
@@ -368,7 +371,7 @@ def collect(selection_path, snapshots, archives, output):
             prior = collect_one(missing)
             require(prior.get('pending_reason') == 'missing_artifact' and 'artifact_id' not in prior,
                     'Missing-output parent no longer has the recorded absent output')
-            parent_key = 'failed_parent_job_preserved' if row.get('recovery_kind') == 'failed_output' else 'cancelled_parent_job_preserved'
+            parent_key = 'failed_parent_job_preserved' if prior['job_conclusion'] == 'failure' else 'cancelled_parent_job_preserved'
             result[parent_key] = missing['job_id']
         if 'previous' in row:
             parent = collect_one(row['previous'])

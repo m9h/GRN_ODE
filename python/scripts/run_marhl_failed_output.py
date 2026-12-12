@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from grn_memory import marhl_failed_output as recovery
+from grn_memory import marhl_failed_output as initial_recovery
 from grn_memory.marhl_precision import read, require, write_json
 
 
@@ -23,7 +23,13 @@ def main():
     parser.add_argument('--selection', type=Path)
     parser.add_argument('--snapshots', type=Path)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--terminal-inventory', action='store_true',
+                        help='Use the final six-run inventory of missing original outputs')
     args = parser.parse_args()
+    if args.terminal_inventory:
+        from grn_memory import marhl_terminal_output as recovery
+    else:
+        recovery = initial_recovery
     if args.operation == 'check':
         ctx = recovery.context()
         print(json.dumps({'full_tasks': ctx['plan']['task_count'], 'recovery_tasks': sorted(ctx['rows']),

@@ -133,9 +133,10 @@ def verify_current_source(revision):
     require(source_files() == source_at_revision(revision), 'Uncommitted recovery source differs')
 
 
-def validate_row(row, ctx=None):
-    ctx = context() if ctx is None else ctx
-    require(row.get('recovery_kind') == KIND, 'Recovery kind differs')
+def validate_row(row, ctx=None, *, kind=KIND):
+    adapter = collection.recovery_adapter(kind)
+    ctx = adapter.context() if ctx is None else ctx
+    require(row.get('recovery_kind') == kind, 'Recovery kind differs')
     require(type(row.get('recovery_revision')) is str
             and bool(re.fullmatch('[0-9a-f]{40}', row['recovery_revision'])), 'Invalid recovery source revision')
     require(row['index'] in ctx['rows'] and row['missing_output_parent'] == ctx['rows'][row['index']],
@@ -143,12 +144,13 @@ def validate_row(row, ctx=None):
     previous = row.get('previous')
     require(previous is None or previous.get('recovery_revision') == row['recovery_revision']
             and previous.get('missing_output_parent') == row['missing_output_parent']
-            and previous.get('recovery_kind') == KIND,
+            and previous.get('recovery_kind') == kind,
             'Recovery checkpoint ancestry differs')
 
 
-def verify_execution(execution, row, plan):
-    validate_row(row)
+def verify_execution(execution, row, plan, *, kind=KIND):
+    adapter = collection.recovery_adapter(kind)
+    adapter.validate_row(row)
     revision = row['recovery_revision']
     preparation_failed = execution.get('status') == 'preparation_failed'
     expected = {'schema': 1, 'repository': collection.REPOSITORY, 'run_id': row['run_id'],
@@ -156,14 +158,14 @@ def verify_execution(execution, row, plan):
         'workflow_path': WORKFLOW, 'task_index': row['index'], 'batch': row['batch'],
         'task_count': plan['task_count'], 'plan_sha256': collection.PLAN_SHA,
         'inventory_sha256': work.INVENTORY_SHA256, 'evidence_directory': 'evidence',
-        'recovery_binding_sha256': BINDING_SHA, 'recovery_kind': KIND, 'missing_output_parent': row['missing_output_parent'],
+        'recovery_binding_sha256': adapter.BINDING_SHA, 'recovery_kind': kind, 'missing_output_parent': row['missing_output_parent'],
         'case_recovery_claimed': False, 'full_model_coverage_claimed': False, 'max_seconds': 14400.}
     require(all(execution.get(k) == v for k, v in expected.items()), 'Recovery execution identity differs')
     require(execution.get('source_provenance') == {'source_revision': revision,
-            'file_sha256': source_at_revision(revision), 'implementation_files_differing_from_revision': []},
+            'file_sha256': adapter.source_at_revision(revision), 'implementation_files_differing_from_revision': []},
             'Recovery source provenance differs')
     evidence = execution['missing_parent_evidence']
-    validate_missing_parent(evidence['run'], evidence['job'], evidence['artifacts'], row['missing_output_parent'])
+    adapter.validate_missing_parent(evidence['run'], evidence['job'], evidence['artifacts'], row['missing_output_parent'])
     if preparation_failed:
         require(isinstance(execution.get('error'), str) and bool(execution['error'])
                 and execution.get('numerical_integration_started') is False
@@ -203,14 +205,15 @@ def binding(github, run_id, index, revision, terminal):
     return run, job
 
 
-def restore(github, parent_run, index, revision, output, ctx):
+def restore(github, parent_run, index, revision, output, ctx, *, kind=KIND):
+    adapter = collection.recovery_adapter(kind)
     output = Path(output)
     require(not output.exists() and not output.is_symlink(), 'Use a new recovery checkpoint directory')
     run, job = binding(github, parent_run, index, revision, True)
     row = {'index': index, 'batch': index//ctx['plan']['batch_size'], 'run_id': parent_run,
            'run_attempt': run['run_attempt'], 'job_id': job['id'],
            'artifact_name': cloud.artifact_name(index, run['run_attempt']),
-           'recovery_revision': revision, 'recovery_kind': KIND, 'missing_output_parent': ctx['rows'][index]}
+           'recovery_revision': revision, 'recovery_kind': kind, 'missing_output_parent': ctx['rows'][index]}
     matches = [a for a in github.rows(f'actions/runs/{parent_run}/artifacts', 'artifacts')
                if a['name'] == row['artifact_name']]
     require(len(matches) == 1, 'Unique recovery checkpoint artifact required')
@@ -225,7 +228,7 @@ def restore(github, parent_run, index, revision, output, ctx):
                 'Recovery checkpoint archive differs')
         files = cloud.extract(archive, stage/'payload')
         execution = read(stage/'payload/execution.json')
-        verify_execution(execution, row, ctx['plan'])
+        adapter.verify_execution(execution, row, ctx['plan'])
         source = stage/'payload/evidence'
         validation = cloud.validate_evidence(source, ctx['plan'], ctx['inventory'], index)
         require(execution.get('status') == validation['reported_status'] or 'finished_at' not in execution,
@@ -245,11 +248,19 @@ def restore(github, parent_run, index, revision, output, ctx):
     return provenance
 
 
-def execute(github, run_id, attempt, revision, index, output, parent_run=None):
-    verify_current_source(revision)
-    ctx = context()
+def execute(github, run_id, attempt, revision, index, output, parent_run=None, *, kind=KIND):
+    adapter = collection.recovery_adapter(kind)
+    adapter.verify_current_source(revision)
+    ctx = adapter.context()
     require(index in ctx['rows'] and parent_run != run_id, 'Invalid recovery task or parent')
-    run, job = binding(github, run_id, index, revision, False)
+    for retry in range(3):
+        try:
+            run, job = binding(github, run_id, index, revision, False)
+            break
+        except ValueError as error:
+            if str(error) != 'Recovery task state differs' or retry == 2:
+                raise
+            time.sleep(retry + 1)
     require(run['run_attempt'] == attempt, 'Recovery run attempt differs')
     missing = ctx['rows'][index]
     old_run = github.api(f"actions/runs/{missing['run_id']}")
@@ -257,7 +268,7 @@ def execute(github, run_id, attempt, revision, index, output, parent_run=None):
     matches = [j for j in old_jobs if j['id'] == missing['job_id']]
     require(len(matches) == 1, 'Original missing-output job must still be identifiable')
     artifacts = github.rows(f"actions/runs/{missing['run_id']}/artifacts", 'artifacts')
-    validate_missing_parent(old_run, matches[0], artifacts, missing)
+    adapter.validate_missing_parent(old_run, matches[0], artifacts, missing)
     output = Path(output)
     require(not output.exists() and not output.is_symlink(), 'Use a new recovery output')
     output.mkdir(parents=True)
@@ -265,9 +276,9 @@ def execute(github, run_id, attempt, revision, index, output, parent_run=None):
         'job_id': job['id'], 'head_sha': revision, 'workflow_path': WORKFLOW, 'task_index': index,
         'batch': index//ctx['plan']['batch_size'], 'task_count': 1520, 'plan_sha256': collection.PLAN_SHA,
         'inventory_sha256': work.INVENTORY_SHA256, 'evidence_directory': 'evidence',
-        'source_provenance': {'source_revision': revision, 'file_sha256': source_files(),
+        'source_provenance': {'source_revision': revision, 'file_sha256': adapter.source_files(),
                               'implementation_files_differing_from_revision': []},
-        'recovery_binding_sha256': BINDING_SHA, 'recovery_kind': KIND, 'missing_output_parent': missing,
+        'recovery_binding_sha256': adapter.BINDING_SHA, 'recovery_kind': kind, 'missing_output_parent': missing,
         'missing_parent_evidence': {'run': old_run, 'job': matches[0], 'artifacts': artifacts},
         'requested_parent_run': parent_run, 'status': 'restoring' if parent_run else 'running',
         'max_seconds': 14400., 'started_at': work.now(), 'case_recovery_claimed': False,
@@ -275,7 +286,7 @@ def execute(github, run_id, attempt, revision, index, output, parent_run=None):
     write_json(output/'execution.json', execution)
     if parent_run is not None:
         try:
-            restore(github, parent_run, index, revision, output/'evidence', ctx)
+            adapter.restore(github, parent_run, index, revision, output/'evidence', ctx)
         except Exception as error:
             execution.update(status='restore_failed', error=f'{type(error).__name__}: {error}', finished_at=work.now())
             write_json(output/'execution.json', execution)
@@ -291,24 +302,25 @@ def execute(github, run_id, attempt, revision, index, output, parent_run=None):
             'report_sha256': execution['report_sha256'], 'case_recovery_claimed': False}
 
 
-def capture_preparation_failure(run_id, attempt, revision, index, output, error, parent_run=None):
+def capture_preparation_failure(run_id, attempt, revision, index, output, error, parent_run=None, *, kind=KIND):
     """Retain failures that occurred before an actual job identity was available."""
-    verify_current_source(revision)
-    ctx = context()
+    adapter = collection.recovery_adapter(kind)
+    adapter.verify_current_source(revision)
+    ctx = adapter.context()
     require(index in ctx['rows'], 'Failure task is outside the pinned recovery')
     output = Path(output)
     require(not output.exists() and not output.is_symlink(), 'Do not overwrite any existing task evidence')
     missing = ctx['rows'][index]
-    run, jobs, artifacts, _ = pinned_parent(missing)
+    run, jobs, artifacts, _ = adapter.pinned_parent(missing)
     parent = next(job for job in jobs if job['id'] == missing['job_id'])
     output.mkdir(parents=True)
     execution = {'schema': 1, 'repository': collection.REPOSITORY, 'run_id': run_id,
         'run_attempt': attempt, 'job_id': None, 'head_sha': revision, 'workflow_path': WORKFLOW,
         'task_index': index, 'batch': index//ctx['plan']['batch_size'], 'task_count': 1520,
         'plan_sha256': collection.PLAN_SHA, 'inventory_sha256': work.INVENTORY_SHA256,
-        'evidence_directory': 'evidence', 'recovery_binding_sha256': BINDING_SHA, 'recovery_kind': KIND,
+        'evidence_directory': 'evidence', 'recovery_binding_sha256': adapter.BINDING_SHA, 'recovery_kind': kind,
         'missing_output_parent': missing, 'missing_parent_evidence': {'run':run, 'job':parent, 'artifacts':artifacts},
-        'source_provenance': {'source_revision': revision, 'file_sha256':source_files(),
+        'source_provenance': {'source_revision': revision, 'file_sha256':adapter.source_files(),
                               'implementation_files_differing_from_revision': []},
         'requested_parent_run': parent_run, 'status': 'preparation_failed',
         'max_seconds':14400., 'finished_at':work.now(), 'error':f'{type(error).__name__}: {error}',
@@ -318,12 +330,13 @@ def capture_preparation_failure(run_id, attempt, revision, index, output, error,
     return execution
 
 
-def rebind(selection, run_id, attempt, indices, snapshots, revision, parent_run=None):
-    ctx = context()
+def rebind(selection, run_id, attempt, indices, snapshots, revision, parent_run=None, *, kind=KIND):
+    adapter = collection.recovery_adapter(kind)
+    ctx = adapter.context()
     collection.validate_selection(selection, ctx['plan'])
-    require(isinstance(indices, list) and sorted(indices) == select_tasks(
-        __import__('json').dumps(indices) if parent_run else '', parent_run), 'Recovery selection differs')
-    run, jobs, _, _ = collection.snapshot(snapshots, run_id, attempt, revision=revision, recovery_kind=KIND)
+    require(isinstance(indices, list) and sorted(indices) == adapter.select_tasks(
+        json.dumps(indices) if parent_run or kind != KIND else '', parent_run), 'Recovery selection differs')
+    run, jobs, _, _ = collection.snapshot(snapshots, run_id, attempt, revision=revision, recovery_kind=kind)
     require(len(jobs) == len(indices)+1 and {j['name'] for j in jobs} ==
             {'marhl-full-precision', *(cloud.job_name(i) for i in indices)}, 'Complete recovery job matrix required')
     from copy import deepcopy
@@ -333,14 +346,14 @@ def rebind(selection, run_id, attempt, indices, snapshots, revision, parent_run=
         if parent_run is None:
             require(old == ctx['rows'][index], 'Do not replace a computed or already replaced task')
             prior_run, prior_jobs, artifacts, _ = collection.snapshot(snapshots, old['run_id'], old['run_attempt'])
-            validate_missing_parent(prior_run, next(j for j in prior_jobs if j['id'] == old['job_id']), artifacts, old)
+            adapter.validate_missing_parent(prior_run, next(j for j in prior_jobs if j['id'] == old['job_id']), artifacts, old)
         else:
-            validate_row(old, ctx)
+            adapter.validate_row(old, ctx)
             require(old['run_id'] == parent_run and old['recovery_revision'] == revision, 'Recovery parent selection differs')
-            _, parents, _, _ = collection.snapshot(snapshots, parent_run, old['run_attempt'], revision=revision, recovery_kind=KIND)
+            _, parents, _, _ = collection.snapshot(snapshots, parent_run, old['run_attempt'], revision=revision, recovery_kind=kind)
             require(next(j for j in parents if j['id'] == old['job_id'])['status'] == 'completed', 'Do not replace a live recovery')
         row = {**collection.task_binding(index, index//ctx['plan']['batch_size'], run, jobs),
-               'recovery_revision': revision, 'recovery_kind': KIND, 'missing_output_parent': ctx['rows'][index]}
+               'recovery_revision': revision, 'recovery_kind': kind, 'missing_output_parent': ctx['rows'][index]}
         if parent_run is not None:
             row['previous'] = old
         result['selected'][index] = row
