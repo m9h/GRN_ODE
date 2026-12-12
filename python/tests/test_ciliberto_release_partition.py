@@ -18,12 +18,33 @@ def test_expanded_real_capture_preserves_all_old_receipts_and_full_scientific_sc
     plan = worker.read(worker.INPUTS/'plan.json')
     receipts = worker.read(worker.INPUTS/'archive-index.json')
     worker.validate_expansion(plan,receipts)
-    assert len(plan['available_original_partitions']) == len(receipts['controls']) == 200
+    assert len(plan['available_original_partitions']) == len(receipts['controls']) == 251
     assert (plan['required_original_partitions'],plan['required_full_case_branches'],plan['required_cases']) == (256,7334,74)
-    previous = worker.read(worker.INPUTS/'prior-plan.json')
+    previous = worker.read(worker.INPUTS/'accepted-plan.json')
     before = {r['index'] for r in previous['available_original_partitions']}
     after = {r['index'] for r in plan['available_original_partitions']}
-    assert len(after-before)==134 and before<after
+    assert len(after-before) == 51 and before < after
+    assert after == set(range(256)) - {0, 43, 194, 200, 201}
+    assert worker.choose(sorted(after-before), plan['additional_partitions']) == sorted(after-before)
+    for i in before:
+        with pytest.raises(ValueError):
+            worker.choose([i], plan['additional_partitions'])
+
+
+@pytest.mark.parametrize('change', ['duplicate', 'replace', 'truncate', 'historical'])
+def test_schedule_is_exactly_the_unscheduled_receipts(change):
+    plan = worker.read(worker.INPUTS/'plan.json')
+    receipts = worker.read(worker.INPUTS/'archive-index.json')
+    if change == 'duplicate':
+        plan['additional_partitions'].append(147)
+    elif change == 'replace':
+        plan['additional_partitions'][0] = 68
+    elif change == 'truncate':
+        plan['additional_partitions'].pop()
+    else:
+        plan['transport_evidence'].pop(0)
+    with pytest.raises(ValueError):
+        worker.validate_expansion(plan, receipts)
 
 
 @pytest.mark.parametrize('change',['omitted_archive','replaced_receipt','old_source','scope'])
@@ -32,7 +53,7 @@ def test_expansion_cannot_replace_accepted_evidence_or_shrink_the_original_goal(
     receipts = deepcopy(worker.read(worker.INPUTS/'archive-index.json'))
     if change == 'omitted_archive':plan['available_original_partitions'].pop(0)
     elif change == 'replaced_receipt':
-        key = next(iter(worker.read(worker.INPUTS/'prior-archive-index.json')['controls']))
+        key = next(iter(worker.read(worker.INPUTS/'accepted-archive-index.json')['controls']))
         receipts['controls'][key]['archive_bytes'] += 1
     elif change == 'old_source':plan['parent_audit']['source_revision']='0'*40
     else:plan['required_cases']=73

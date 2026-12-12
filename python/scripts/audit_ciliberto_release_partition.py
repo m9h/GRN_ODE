@@ -23,7 +23,7 @@ from scripts import preserve_ciliberto_archives as courier
 read, digest, require, write = transport.read, transport.digest, transport.require, transport.write_new
 FROZEN_SOURCE = '012f6dbb7d0734876bda9e349149bf658c5504b9'
 INPUTS = ROOT / 'results/catalog-breaking-ciliberto-release-audit-20261129'
-PLAN_SHA = 'a4c47b64266c2e0cf3d828cc9ed373cbfba2ccad44e117393e4d83fedd754ff1'
+PLAN_SHA = '9c6c53415b6b57c735b904676e3330d1be94e093ab2b3e7d477c58b7cd9833f5'
 ALLOWED_ADDITIONS = {'python/scripts/audit_ciliberto_release_partition.py',
                      'python/tests/test_ciliberto_release_partition.py'}
 
@@ -45,18 +45,26 @@ def check_source():
 def validate_expansion(plan, receipts):
     """The new capture retains every receipt used by already accepted audits."""
     require(plan['parent_audit'] == {
-        'source_revision': '9a72069c47a0b3aef5c59aa2caccc89b919d69e2',
-        'plan_sha256': '447b0d861f1b1e23492e49dc715b6c68573285a651b82fd58a40b97c4ec28634',
-        'archive_index_sha256': '00d0d96e95708e01fc408926ca58c32b1485331f43be60266970199a8610094f',
-        'available_archives': 66}, 'Original accepted audit identity differs')
-    require(digest(INPUTS/'prior-plan.json') == plan['parent_audit']['plan_sha256']
-            and digest(INPUTS/'prior-archive-index.json') == plan['parent_audit']['archive_index_sha256'],
-            'Original accepted audit inputs changed')
-    previous = read(INPUTS/'prior-plan.json')
-    previous_receipts = read(INPUTS/'prior-archive-index.json')['controls']
-    require(len(previous['available_original_partitions']) == len(previous_receipts) == 66,
-            'Original receipt inventory differs')
+        'source_revision': '5bb3238975c6c64c0d8e756c4f1dfb2b57d8a749',
+        'plan_sha256': 'a4c47b64266c2e0cf3d828cc9ed373cbfba2ccad44e117393e4d83fedd754ff1',
+        'archive_index_sha256': '8b65b67777c2042ab20fd7b6037e2a41b88ce9df1bfb050eeebc0f0305238209',
+        'available_archives': 200}, 'Original accepted audit identity differs')
+    for name, key in [('plan', 'plan_sha256'), ('archive-index', 'archive_index_sha256')]:
+        require(digest(INPUTS/f'accepted-{name}.json') == plan['parent_audit'][key],
+                'Accepted audit inputs changed')
+    previous = read(INPUTS/'accepted-plan.json')
+    previous_receipts = read(INPUTS/'accepted-archive-index.json')['controls']
+    require(len(previous['available_original_partitions']) == len(previous_receipts) == 200,
+            'Previous receipt inventory differs')
+    before = {row['index'] for row in previous['available_original_partitions']}
+    required = set(range(256)) - {0, 43, 194, 200, 201}
+    require(plan['additional_partitions'] == sorted(required - before),
+            'Only previously unscheduled receipt partitions may be dispatched')
+    require(plan['transport_evidence'][:-1] == previous['transport_evidence'],
+            'Historical transport evidence changed')
     current = {row['index']:row for row in plan['available_original_partitions']}
+    require(set(current) == required and len(plan['available_original_partitions']) == 251,
+            'Full receipt inventory required')
     require(all(current.get(row['index']) == row for row in previous['available_original_partitions'])
             and all(receipts['controls'].get(key) == value for key,value in previous_receipts.items()),
             'A previously accepted archive or receipt was omitted or replaced')
@@ -88,8 +96,8 @@ def bound_inventory():
     receipts = read(INPUTS / 'archive-index.json')
     validate_expansion(plan, receipts)
     available = plan['available_original_partitions']
-    require(len(available) == len({r['index'] for r in available}) == 200
-            and set(receipts) == {'controls'} and len(receipts['controls']) == 200,
+    require(len(available) == len({r['index'] for r in available}) == 251
+            and set(receipts) == {'controls'} and len(receipts['controls']) == 251,
             'Available receipt inventory differs')
     for item in available:
         original = archive_plan['selected'][item['index']]['artifact']
@@ -176,7 +184,7 @@ def audit(index, bundle, output, scratch):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=['check', 'matrix', 'audit'])
-    parser.add_argument('--partitions', default='[1]')
+    parser.add_argument('--partitions', default='[147]')
     parser.add_argument('--partition', type=int)
     parser.add_argument('--inputs', type=Path)
     parser.add_argument('--output', type=Path)
@@ -189,7 +197,7 @@ if __name__ == '__main__':
                 'full_partitions': 256, 'full_branches': len(scope['branches']), 'required_cases': 74,
                 'numerical_integrations_performed': 0, **source}))
         else:
-            indices = choose(json.loads(args.partitions), [r['index'] for r in plan['available_original_partitions']])
+            indices = choose(json.loads(args.partitions), plan['additional_partitions'])
             matrix = {'include': [{'index': i} for i in indices]}
             print(json.dumps(matrix))
             if 'GITHUB_OUTPUT' in os.environ:
