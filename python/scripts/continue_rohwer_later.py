@@ -17,7 +17,7 @@ import time
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from scripts import rohwer_later_continuation_inputs as inputs
+from scripts import rohwer_terminal_parents as inputs
 from scripts import audit_rohwer_resumed_branch as resumed
 from scripts import run_rohwer_later_controls as producer
 from scripts.run_rohwer_later_controls import digest,read,require,write
@@ -85,7 +85,7 @@ def initialize(evidence,output,index,context,identity):
         'run_attempt':str(identity['run_attempt']),'workflow_path':WORKFLOW,
         'runner_sha256':digest(Path(__file__)),'audit_script_sha256':digest(Path(resumed.__file__)),
         'preserved_terminal_ids':part['preserve_terminal_branch_ids'],
-        'work_order':part['unattempted_branch_ids']+part['resume_partial_branch_ids'],
+        'work_order':inputs.work_order(part,context),
         'attempted_now':[],'branches':[entries.get(b['record_id'],{**b,'status':'not_started'}) for b in rows],
         'status':'prepared','case_recovery_claimed':False,'full_model_coverage_claimed':False,
         'started_at':datetime.now(timezone.utc).isoformat()}
@@ -112,7 +112,7 @@ def audit(output,index,context,*,run=None,revision=None):
     rows=context['plan']['partitions'][index]['branches']
     execution=read(output/'execution.json')
     require(read(output/'input-validation.json')==context['input_validation'],'Authenticated input validation differs')
-    require(execution['schema_version']==execution['generation']==1 and execution['binding_sha256']==inputs.BINDING_SHA
+    require(execution['schema_version']==execution['generation']==1 and execution['binding_sha256']==context.get('binding_sha256',inputs.BINDING_SHA)
             and execution['model_id']==context['plan']['model_id'] and execution['plan_sha256']==original.PLAN_SHA
             and execution['partition_index']==index and execution['batch_index']==part['batch_index']
             and execution['selected_branches']==rows and execution['runtime']==context['plan']['runtime']
@@ -131,7 +131,7 @@ def audit(output,index,context,*,run=None,revision=None):
         require(all(identity[k]==run[k] for k in ('id','run_attempt','head_sha','path')),'Selected continuation run differs')
         identity=run
     if revision is not None: require(identity['head_sha']==revision,'Selected source revision differs')
-    order=part['unattempted_branch_ids']+part['resume_partial_branch_ids']
+    order=inputs.work_order(part,context)
     attempted=execution['attempted_now']
     require(execution['preserved_terminal_ids']==part['preserve_terminal_branch_ids'] and execution['work_order']==order
             and attempted==order[:len(attempted)],'Terminal outcome or continuation scheduling changed')

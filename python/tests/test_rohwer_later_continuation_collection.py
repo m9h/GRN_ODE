@@ -57,11 +57,11 @@ def descriptor(tmp_path,api,artifacts=None):
     return root/'descriptor.json'
 
 
-def test_bounded_batch_keeps_all_231_requirements_and_512_original_partitions(api,captured):
+def test_bounded_batch_keeps_all_508_requirements_and_512_original_partitions(api,captured):
     binding=collection.bind(*api)
     assert binding['requested_indices']==[0,1,2,44]
-    assert len(binding['required_continuation_indices'])==231
-    assert len(binding['eligible_indices_not_in_this_run'])==227
+    assert len(binding['required_continuation_indices'])==508
+    assert len(binding['eligible_indices_not_in_this_run'])==504
     assert len(binding['selected'])==512
     assert sum(len(row['branches']) for row in binding['selected'])==10924
     assert binding['required_full_branches']==11674 and binding['required_cases']==123
@@ -72,7 +72,7 @@ def test_bounded_batch_keeps_all_231_requirements_and_512_original_partitions(ap
     assert not binding['case_recovery_claimed'] and not binding['full_model_coverage_claimed']
 
 
-@pytest.mark.parametrize('value',['[]','[0,1,2,3,4]','[5]','[23]','[511]','[0,0]',
+@pytest.mark.parametrize('value',['[]','[0,1,2,3,4]','[5]','[23]','[121]','[420]','[512]','[0,0]',
                                  '[1,0]','[true]','[0.0]','null','{}','[-1]'])
 def test_only_bounded_unique_eligible_indices_can_be_requested(captured,value):
     with pytest.raises(ValueError): collection.selected_indices(value,captured)
@@ -145,8 +145,8 @@ def test_disjoint_batches_combine_without_losing_unsubmitted_work(api,tmp_path):
     assert combined.for_index(5) is None
     output=tmp_path/'out';output.mkdir()
     result=combined.preserve(output)
-    assert len(result['required_continuation_indices'])==231
-    assert len(result['eligible_indices_not_submitted'])==225
+    assert len(result['required_continuation_indices'])==508
+    assert len(result['eligible_indices_not_submitted'])==502
     assert result['required_full_branches']==11674 and len(result['batches'])==2
     with pytest.raises(ValueError,match='Conflicting'):collection.ContinuationSet([first,first])
 
@@ -238,3 +238,17 @@ def test_uploaded_continuation_reaudits_real_array_format_and_rejects_tampering(
         # A corrupt replacement fails visibly; it must never silently fall back
         # to its valid original parent and conceal the new evidence failure.
         assert not any(r['complete_diagnostic'] for r in store.index.values())
+
+
+def test_mixed_capture_batches_keep_extended_scope(api,tmp_path):
+    old=descriptor(tmp_path,make_api([0,1,2,44],revision=runner.inputs.LEGACY))
+    new=descriptor(tmp_path,make_api([129],run_id=50000000002))
+    combined=collection.ContinuationSet([old,new])
+    out=tmp_path/'mixed'
+    out.mkdir()
+    result=combined.preserve(out)
+    assert result['requested_indices']==[0,1,2,44,129]
+    assert len(result['required_continuation_indices'])==508
+    assert len(result['eligible_indices_not_submitted'])==503
+    assert combined.for_index(0).binding['binding_sha256']==runner.inputs.initial.BINDING_SHA
+    assert combined.for_index(129).binding['binding_sha256']==runner.inputs.BINDING_SHA

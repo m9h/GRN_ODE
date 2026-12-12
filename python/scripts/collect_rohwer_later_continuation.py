@@ -16,30 +16,34 @@ from scripts import continue_rohwer_later as runner
 from scripts.run_rohwer_later_controls import digest,read,require,write
 
 ROOT=runner.ROOT
-SOURCE_FILES=('scripts/rohwer_later_continuation_inputs.py','scripts/audit_rohwer_resumed_branch.py',
+SOURCE_FILES=('scripts/rohwer_terminal_parents.py','scripts/rohwer_later_continuation_inputs.py','scripts/audit_rohwer_resumed_branch.py',
               'scripts/continue_rohwer_later.py','scripts/collect_rohwer_later_continuation.py',
               'scripts/audit_rohwer_full_cases.py')
 
 
 def source_proof(revision):
     require(isinstance(revision,str) and re.fullmatch('[0-9a-f]{40}',revision),'Exact continuation revision required')
-    ctx=runner.inputs.check_bindings()
+    ctx=runner.inputs.by_revision(revision)
     files=runner.inputs.capture.check_runtime(ctx['plan'])
     for name,sha in files.items():
         content=subprocess.check_output(['git','show',revision+':python/'+name],cwd=ROOT)
         require(hashlib.sha256(content).hexdigest()==sha,'Continuation changes frozen numerical source: '+name)
+    legacy=revision==runner.inputs.LEGACY
     checked={}
     for name in (*SOURCE_FILES,'scripts/collect_rohwer_later_controls.py'):
+        if legacy and name=='scripts/rohwer_terminal_parents.py':
+            continue
         content=subprocess.check_output(['git','show',revision+':python/'+name],cwd=ROOT)
-        require(hashlib.sha256(content).hexdigest()==digest(ROOT/name),'Collector differs from selected source: '+name)
-        checked[name]=digest(ROOT/name)
+        checked[name]=hashlib.sha256(content).hexdigest()
+        if not legacy or name not in (runner.SCRIPT, 'scripts/collect_rohwer_later_continuation.py'):
+            require(checked[name]==digest(ROOT/name),'Collector differs from selected source: '+name)
     # The collector was added after the original numerical producer. Its pinned
     # source revision is retained by the already-validated missing-output capture.
     base=runner.inputs.capture.FROZEN_COLLECTOR_REVISION
     frozen=subprocess.check_output(['git','show',base+':python/scripts/collect_rohwer_later_controls.py'],cwd=ROOT)
     require(hashlib.sha256(frozen).hexdigest()==checked['scripts/collect_rohwer_later_controls.py'],'Original collector changed')
     workflow=subprocess.check_output(['git','show',revision+':'+runner.WORKFLOW],cwd=ROOT)
-    require(hashlib.sha256(workflow).hexdigest()==digest(ROOT.parent/runner.WORKFLOW),'Selected workflow source differs')
+    require(legacy or hashlib.sha256(workflow).hexdigest()==digest(ROOT.parent/runner.WORKFLOW),'Selected workflow source differs')
     return {'revision':revision,'frozen_numerical_files':ctx['plan']['runtime']['source_hashes'],
             'continuation_files':checked,'workflow_sha256':hashlib.sha256(workflow).hexdigest()}
 
@@ -56,7 +60,7 @@ def selected_indices(value,context=None):
 
 
 def bind(run,jobs,revision,indices):
-    ctx=runner.inputs.check_bindings()
+    ctx=runner.inputs.by_revision(revision)
     proof=source_proof(revision)
     indices=selected_indices(indices,ctx)
     require(run['head_sha']==revision and run['path']==runner.WORKFLOW and run['event']=='workflow_dispatch'
@@ -78,7 +82,7 @@ def bind(run,jobs,revision,indices):
         selected[index].update(run_id=run['id'],job_id=job['id'],job_name=job['name'],previous=parent,
                                artifact_name=f'rohwer-controls-continuation-partition-{index}-attempt-1')
     require(sum(a==b for a,b in zip(selected,ctx['selection']['selected'],strict=True))==512-len(indices),'Original unaffected selections changed')
-    return {'schema':1,'binding_sha256':runner.inputs.BINDING_SHA,'source_proof':proof,
+    return {'schema':1,'binding_sha256':ctx['binding_sha256'],'source_proof':proof,
             'run':{k:run[k] for k in ('id','run_attempt','workflow_id','head_sha','path')},
             'validation_job_id':gate['id'],'requested_indices':indices,'selected':selected,
             'required_continuation_indices':ctx['requirements']['continue_indices'],
@@ -99,7 +103,7 @@ class Continuation:
         require(self.artifacts['total_count']==len(self.artifacts['artifacts'])
                 and len({a['id'] for a in self.artifacts['artifacts']})==self.artifacts['total_count'],
                 'Complete unique continuation artifact pages required')
-        self.context=runner.inputs.check_bindings()
+        self.context=runner.inputs.by_revision(self.run['head_sha'])
         self.indices=set(self.binding['requested_indices'])
         allowed={self.binding['selected'][i]['artifact_name'] for i in self.indices}
         require(all(a['name'] in allowed for a in self.artifacts['artifacts']),'Artifact outside complete continuation selection')
@@ -181,7 +185,7 @@ class ContinuationSet:
         for member in self.members:
             target=directory/str(member.run['id']);target.mkdir()
             batches.append(member.preserve(target))
-        required=self.members[0].binding['required_continuation_indices']
+        required=sorted(set().union(*(member.binding['required_continuation_indices'] for member in self.members)))
         return {'batches':batches,'requested_indices':sorted(self.indices),
                 'required_continuation_indices':required,
                 'eligible_indices_not_submitted':sorted(set(required)-self.indices),
