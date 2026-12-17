@@ -1,11 +1,14 @@
-name: Marhl terminal missing-output recovery and complete case audit
+name: Marhl original checkpoint continuation and case audit
 permissions:
   contents: read
 on:
-  push:
-    branches: [kinetics-marhl-terminal-recovery]
   pull_request:
     paths:
+      - 'python/grn_memory/marhl_direct.py'
+      - 'python/scripts/run_marhl_direct.py'
+      - 'python/scripts/prepare_marhl_direct.py'
+      - 'python/tests/test_marhl_direct.py'
+      - 'python/results/marhl-direct-20261216/**'
       - 'python/grn_memory/marhl_terminal_output.py'
       - 'python/tests/test_marhl_terminal_output.py'
       - 'python/results/catalog-breaking-marhl-terminal-output-20261212/**'
@@ -28,15 +31,15 @@ on:
         type: choice
         options: [validate, compute]
         default: validate
-        description: Validate or compute explicitly selected original tasks with verified missing outputs
+        description: Validate or resume an explicit set of verified original checkpoints
       resume_run:
         type: string
         default: ''
-        description: Exact previous recovery run for checkpoint continuation
+        description: Exact original parent run
       task_indices:
         type: string
         default: ''
-        description: Explicit original task indices for a missing-output batch or checkpoint continuation
+        description: One to twenty checkpoint indices from this parent run
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
@@ -70,7 +73,7 @@ jobs:
       - name: Verify original scope, transport, continuation prefixes and case mathematics
         run: >-
           .venv-marhl-audit/bin/python -B -m pytest -q
-          tests/test_marhl_collection.py tests/test_marhl_cases.py
+          tests/test_marhl_collection.py tests/test_marhl_cases.py tests/test_marhl_direct.py
           tests/test_marhl_missing_output.py tests/test_marhl_failed_output.py tests/test_marhl_failed_transport.py tests/test_marhl_terminal_output.py tests/test_marhl_precision.py
           tests/test_marhl_cloud.py tests/test_marhl_checkpoints.py
           tests/test_marhl_full_controls.py tests/test_taylor_checkpoints.py tests/test_taylor_reference.py
@@ -83,7 +86,9 @@ jobs:
         run: .venv-marhl-audit/bin/python -B scripts/run_marhl_failed_output.py check
       - name: Verify terminal original inventories and all missing-output diagnoses
         run: .venv-marhl-audit/bin/python -B scripts/run_marhl_failed_output.py check --terminal-inventory
-      - name: Select explicitly requested missing-output tasks or checkpoint continuations
+      - name: Verify the original checkpoint inventory
+        run: .venv-marhl-audit/bin/python -B scripts/run_marhl_direct.py check
+      - name: Select explicit checkpoints from one parent
         if: github.event_name == 'workflow_dispatch' && inputs.operation == 'compute'
         id: selection
         env:
@@ -94,7 +99,7 @@ jobs:
           if [[ -n "$PARENT_RUN" ]]; then
             resume_args=(--resume-run "$PARENT_RUN")
           fi
-          .venv-marhl-audit/bin/python -B scripts/run_marhl_failed_output.py select --terminal-inventory \
+          .venv-marhl-audit/bin/python -B scripts/run_marhl_direct.py select \
             --task-indices "$TASK_INDICES" "${resume_args[@]}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -133,7 +138,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv venv .venv-marhl --python python
       - run: uv pip install --python .venv-marhl/bin/python -r environments/marhl-full-precision-requirements.txt
-      - name: Verify missing-output provenance and run the unchanged numerical task
+      - name: Verify the exact archived job and resume the unchanged numerical task
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -142,16 +147,16 @@ jobs:
             resume_args=(--resume-run "$PARENT_RUN")
           fi
           timeout --signal=TERM --kill-after=30s 18000s \
-            .venv-marhl/bin/python -u -B scripts/run_marhl_failed_output.py compute --terminal-inventory \
-            --task "$TASK" "${resume_args[@]}" --output results/marhl-missing-output-task
+            .venv-marhl/bin/python -u -B scripts/run_marhl_direct.py compute \
+            --task "$TASK" "${resume_args[@]}" --output results/marhl-direct-task
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: marhl-precision-task-${{ matrix.task }}-attempt-${{ github.run_attempt }}
           path: |
-            python/results/marhl-missing-output-task/
-            !python/results/marhl-missing-output-task/**/*.tmp
-            !python/results/marhl-missing-output-task/**/*.lock
+            python/results/marhl-direct-task/
+            !python/results/marhl-direct-task/**/*.tmp
+            !python/results/marhl-direct-task/**/*.lock
           include-hidden-files: true
           if-no-files-found: error
           compression-level: 0

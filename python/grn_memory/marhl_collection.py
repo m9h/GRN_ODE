@@ -45,6 +45,9 @@ def regular(path):
 
 
 def recovery_adapter(kind=None):
+    if kind == 'direct_checkpoint':
+        from . import marhl_direct
+        return marhl_direct
     if kind is None:
         from . import marhl_missing_output
         return marhl_missing_output
@@ -332,7 +335,9 @@ def collect(selection_path, snapshots, archives, output):
         result = {**{k: row[k] for k in FIELDS}, 'job_status': job['status'], 'job_conclusion': job['conclusion'],
                   'status': 'pending', 'complete_array_verified': False}
         if 'recovery_revision' in row:
-            result.update(recovery_revision=row['recovery_revision'], missing_output_parent=row['missing_output_parent'])
+            result['recovery_revision'] = row['recovery_revision']
+            if 'missing_output_parent' in row:
+                result['missing_output_parent'] = row['missing_output_parent']
             if 'recovery_kind' in row:
                 result['recovery_kind'] = row['recovery_kind']
         if job['status'] != 'completed':
@@ -376,6 +381,13 @@ def collect(selection_path, snapshots, archives, output):
         if 'previous' in row:
             parent = collect_one(row['previous'])
             require('artifact_id' in parent, 'Original parent artifact is required')
+            if row.get('recovery_kind') == 'direct_checkpoint':
+                entry = recovery_adapter('direct_checkpoint').context()[row['index']]
+                require(parent['status'] == 'checkpointed' and parent['artifact_id'] == entry['artifact']
+                        and parent['archive_sha256'] == entry['archive_sha256']
+                        and parent['checkpoint']['sha256'] == entry['checkpoint_sha256']
+                        and parent['checkpoint']['saved_samples'] == entry['saved_samples'],
+                        'Original checkpoint differs from the frozen inventory')
             if result['status'] != 'preparation_failed':
                 parent_dir = output/'artifacts'/str(parent['artifact_id'])/'payload'
                 check_parent(directory, parent_dir, parent)
