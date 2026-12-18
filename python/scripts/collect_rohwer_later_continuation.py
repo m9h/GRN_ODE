@@ -29,13 +29,15 @@ def source_proof(revision):
         content=subprocess.check_output(['git','show',revision+':python/'+name],cwd=ROOT)
         require(hashlib.sha256(content).hexdigest()==sha,'Continuation changes frozen numerical source: '+name)
     legacy=revision==runner.inputs.LEGACY
+    prior=legacy or revision==runner.second.FIRST_REVISION
     checked={}
-    for name in (*SOURCE_FILES,'scripts/collect_rohwer_later_controls.py'):
+    extra=() if prior else ('scripts/rohwer_second.py',str(runner.second.QUEUE.relative_to(ROOT)))
+    for name in (*SOURCE_FILES,'scripts/collect_rohwer_later_controls.py',*extra):
         if legacy and name=='scripts/rohwer_terminal_parents.py':
             continue
         content=subprocess.check_output(['git','show',revision+':python/'+name],cwd=ROOT)
         checked[name]=hashlib.sha256(content).hexdigest()
-        if not legacy or name not in (runner.SCRIPT, 'scripts/collect_rohwer_later_continuation.py'):
+        if not prior or name not in (runner.SCRIPT, 'scripts/collect_rohwer_later_continuation.py'):
             require(checked[name]==digest(ROOT/name),'Collector differs from selected source: '+name)
     # The collector was added after the original numerical producer. Its pinned
     # source revision is retained by the already-validated missing-output capture.
@@ -43,7 +45,7 @@ def source_proof(revision):
     frozen=subprocess.check_output(['git','show',base+':python/scripts/collect_rohwer_later_controls.py'],cwd=ROOT)
     require(hashlib.sha256(frozen).hexdigest()==checked['scripts/collect_rohwer_later_controls.py'],'Original collector changed')
     workflow=subprocess.check_output(['git','show',revision+':'+runner.WORKFLOW],cwd=ROOT)
-    require(legacy or hashlib.sha256(workflow).hexdigest()==digest(ROOT.parent/runner.WORKFLOW),'Selected workflow source differs')
+    require(prior or hashlib.sha256(workflow).hexdigest()==digest(ROOT.parent/runner.WORKFLOW),'Selected workflow source differs')
     return {'revision':revision,'frozen_numerical_files':ctx['plan']['runtime']['source_hashes'],
             'continuation_files':checked,'workflow_sha256':hashlib.sha256(workflow).hexdigest()}
 
@@ -81,6 +83,10 @@ def bind(run,jobs,revision,indices):
         parent=deepcopy(selected[index])
         selected[index].update(run_id=run['id'],job_id=job['id'],job_name=job['name'],previous=parent,
                                artifact_name=f'rohwer-controls-continuation-partition-{index}-attempt-1')
+        if index==runner.second.PARTITION and revision not in (runner.inputs.LEGACY,runner.second.FIRST_REVISION):
+            q=runner.second.queue()
+            selected[index]['continuation_parent']={k:q[k] for k in ('parent_run','parent_job','revision','artifact','sha256')}
+            selected[index]['continuation_parent']['queue_sha256']=runner.second.QUEUE_SHA
     require(sum(a==b for a,b in zip(selected,ctx['selection']['selected'],strict=True))==512-len(indices),'Original unaffected selections changed')
     return {'schema':1,'binding_sha256':ctx['binding_sha256'],'source_proof':proof,
             'run':{k:run[k] for k in ('id','run_attempt','workflow_id','head_sha','path')},
@@ -110,6 +116,9 @@ class Continuation:
 
     def validate_original(self,selection,batches):
         require(selection==self.context['selection'] and len(batches)==2,'Both complete original batch selections required')
+        for index in self.indices:
+            if 'continuation_parent' in self.binding['selected'][index]:
+                require(self.available(index),'Keep the earlier continuation selected until its replacement is available')
 
     def available(self,index):
         if index not in self.indices:return False
@@ -144,6 +153,9 @@ class Continuation:
         require(scientific_context[0]==self.context['plan'],'Frozen scientific context differs')
         require(runner_sha==self.binding['source_proof']['continuation_files'][runner.SCRIPT],'Continuation runner hash differs')
         ctx={**self.context,'scientific':scientific_context,'input_validation':input_validation}
+        if 'continuation_parent' in row:
+            require(row==self.binding['selected'][row['index']],'Wrong second continuation parent')
+            ctx=runner.second.attach(ctx)
         return runner.audit(evidence,row['index'],ctx,run=self.run,revision=self.run['head_sha'])
 
     def preserve(self,output):

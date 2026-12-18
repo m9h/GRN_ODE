@@ -18,6 +18,7 @@ import time
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from scripts import rohwer_terminal_parents as inputs
+from scripts import rohwer_second as second
 from scripts import audit_rohwer_resumed_branch as resumed
 from scripts import run_rohwer_later_controls as producer
 from scripts.run_rohwer_later_controls import digest,read,require,write
@@ -66,6 +67,9 @@ def initialize(evidence,output,index,context,identity):
     part=inputs.selected_part(context,index)
     require(not output.exists(),'Use a new continuation directory')
     shutil.copytree(evidence,output)
+    if 'second_order' in context:
+        require(index==second.PARTITION,'Only the selected partition has a second parent')
+        (output/'lineage').rename(output/'ancestry')
     for name,sha in lineage_files(part).items():
         source=output/name
         require(digest(source)==sha,'Parent metadata changed before continuation')
@@ -75,7 +79,8 @@ def initialize(evidence,output,index,context,identity):
     parent=read(output/'lineage/execution.json')
     entries={b['record_id']:b for b in parent['branches']}
     rows=context['plan']['partitions'][index]['branches']
-    execution={'schema_version':1,'generation':1,'binding_sha256':inputs.BINDING_SHA,
+    execution={'schema_version':1,'generation':2 if 'second_order' in context else 1,
+        'binding_sha256':context.get('binding_sha256',inputs.BINDING_SHA),
         'model_id':context['plan']['model_id'],'plan_sha256':original.PLAN_SHA,
         'partition_index':index,'batch_index':part['batch_index'],'selected_branches':rows,
         'runtime':context['plan']['runtime'],'parent_run_id':part['parent_run_id'],
@@ -85,7 +90,7 @@ def initialize(evidence,output,index,context,identity):
         'run_attempt':str(identity['run_attempt']),'workflow_path':WORKFLOW,
         'runner_sha256':digest(Path(__file__)),'audit_script_sha256':digest(Path(resumed.__file__)),
         'preserved_terminal_ids':part['preserve_terminal_branch_ids'],
-        'work_order':inputs.work_order(part,context),
+        'work_order':context.get('second_order',inputs.work_order(part,context)),
         'attempted_now':[],'branches':[entries.get(b['record_id'],{**b,'status':'not_started'}) for b in rows],
         'status':'prepared','case_recovery_claimed':False,'full_model_coverage_claimed':False,
         'started_at':datetime.now(timezone.utc).isoformat()}
@@ -112,7 +117,10 @@ def audit(output,index,context,*,run=None,revision=None):
     rows=context['plan']['partitions'][index]['branches']
     execution=read(output/'execution.json')
     require(read(output/'input-validation.json')==context['input_validation'],'Authenticated input validation differs')
-    require(execution['schema_version']==execution['generation']==1 and execution['binding_sha256']==context.get('binding_sha256',inputs.BINDING_SHA)
+    again='second_order' in context
+    require(not again or index==second.PARTITION,'Second continuation partition differs')
+    require(execution['schema_version']==1 and execution['generation']==(2 if again else 1)
+            and execution['binding_sha256']==context.get('binding_sha256',inputs.BINDING_SHA)
             and execution['model_id']==context['plan']['model_id'] and execution['plan_sha256']==original.PLAN_SHA
             and execution['partition_index']==index and execution['batch_index']==part['batch_index']
             and execution['selected_branches']==rows and execution['runtime']==context['plan']['runtime']
@@ -131,12 +139,13 @@ def audit(output,index,context,*,run=None,revision=None):
         require(all(identity[k]==run[k] for k in ('id','run_attempt','head_sha','path')),'Selected continuation run differs')
         identity=run
     if revision is not None: require(identity['head_sha']==revision,'Selected source revision differs')
-    order=inputs.work_order(part,context)
+    order=context.get('second_order',inputs.work_order(part,context))
     attempted=execution['attempted_now']
     require(execution['preserved_terminal_ids']==part['preserve_terminal_branch_ids'] and execution['work_order']==order
             and attempted==order[:len(attempted)],'Terminal outcome or continuation scheduling changed')
     entries=execution['branches']
     require([{k:e[k] for k in ('record_id','sample_count','origin')} for e in entries]==rows,'Original partition membership changed')
+    prior=second.replay_parent(output,context,audit) if again else None
     parent={e['record_id']:e for e in read(output/'lineage/execution.json')['branches']}
     checked=[]
     for row,entry in zip(rows,entries,strict=True):
@@ -147,10 +156,10 @@ def audit(output,index,context,*,run=None,revision=None):
         if bid not in attempted:
             require(entry==parent.get(bid,{**row,'status':'not_started'}) and unchanged_parent_branch(directory,bid,part),
                     'Unattempted parent outcome changed')
-            result=original.verify_branch(directory,row,original_entry,context['scientific'],context['plan']['partitions'][index])
+            result=prior[bid] if again else original.verify_branch(directory,row,original_entry,context['scientific'],context['plan']['partitions'][index])
         elif original_entry is not None and unchanged_parent_branch(directory,bid,part):
             require(entry['status'] not in ('confirmed','numerical_failure'),'Unchanged partial parent falsely claimed complete')
-            result=original.verify_branch(directory,row,original_entry,context['scientific'],context['plan']['partitions'][index])
+            result=prior[bid] if again else original.verify_branch(directory,row,original_entry,context['scientific'],context['plan']['partitions'][index])
             result['current_attempt_started_no_new_evidence']=True
         else:
             old=output/'lineage'/bid/(bid+'.json')
@@ -160,6 +169,7 @@ def audit(output,index,context,*,run=None,revision=None):
     arrays=preservation(output,part)
     require(execution['parent_arrays_preserved']==arrays,'Parent array count changed')
     allowed={'execution.json','execution.json.tmp','input-validation.json','lineage'}|set(part['fixed_branch_ids'])
+    if again: allowed.add('ancestry')
     require({p.name for p in output.iterdir()}<=allowed and all(not p.is_symlink() for p in output.rglob('*')),
             'Unexpected continuation evidence')
     complete=all(b['complete_diagnostic'] for b in checked)
@@ -251,6 +261,8 @@ def main():
     parser.add_argument('--budget',type=float,default=19200)
     args=parser.parse_args()
     context=context_for(args.inputs)
+    if args.operation=='check' or args.index==second.PARTITION:
+        context=second.attach(context)
     if args.operation=='check':
         print({'partitions':512,'continuations':len(context['requirements']['continue_indices']),
                'required_stage_branches':10924,'required_full_branches':11674,'cases':123});return 0
@@ -264,7 +276,10 @@ def main():
         args.output.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='rohwer-later-parent-') as tmp:
             evidence=Path(tmp)/'evidence'
-            inputs.verify_parent(args.archive,evidence,args.index,context,context['scientific'],context['input_validation'])
+            if 'second_order' in context:
+                second.restore(args.archive,evidence,context,audit)
+            else:
+                inputs.verify_parent(args.archive,evidence,args.index,context,context['scientific'],context['input_validation'])
             initialize(evidence,args.output,args.index,context,identity)
         audit(args.output,args.index,context);return 0
     if args.operation in ('compute','child'):
